@@ -9,17 +9,17 @@ DEST="$REPO_DIR/files/usr/share/ucode/luci/template/themes/bootstrap"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-IPK="$(find "$IB_DIR/packages" -type f -name 'luci-base_*.ipk' 2>/dev/null | head -n 1 || true)"
+IPK="$(find "$IB_DIR/packages" -type f -name 'luci-theme-bootstrap_*.ipk' 2>/dev/null | head -n 1 || true)"
 if [ -z "$IPK" ]; then
-	echo "[*] luci-base not found in ImageBuilder packages/, fetching from luci feed"
+	echo "[*] luci-theme-bootstrap not found in ImageBuilder packages/, fetching from luci feed"
 	FEED="$(awk '/luci/ && /^src\/gz/ {print $3; exit}' "$IB_DIR/repositories.conf" 2>/dev/null || true)"
 	[ -n "$FEED" ] || FEED="https://openwrt.org"
 	curl -fsSL -o "$TMP/Packages.gz" "$FEED/Packages.gz"
 	gunzip -dc "$TMP/Packages.gz" > "$TMP/Packages"
-	NAME="$(awk '/^Filename: luci-base_/ {print $2; exit}' "$TMP/Packages")"
-	[ -n "$NAME" ] || { echo "[!] luci-base not found in $FEED/Packages.gz" >&2; exit 1; }
-	curl -fsSL -o "$TMP/luci-base.ipk" "$FEED/$NAME"
-	IPK="$TMP/luci-base.ipk"
+	NAME="$(awk '/^Filename: luci-theme-bootstrap_/ {print $2; exit}' "$TMP/Packages")"
+	[ -n "$NAME" ] || { echo "[!] luci-theme-bootstrap not found in $FEED/Packages.gz" >&2; exit 1; }
+	curl -fsSL -o "$TMP/luci-theme-bootstrap.ipk" "$FEED/$NAME"
+	IPK="$TMP/luci-theme-bootstrap.ipk"
 fi
 
 mkdir -p "$TMP/pkg" "$TMP/data"
@@ -35,8 +35,8 @@ case "$DATA_TAR" in
 	*)     tar -xf "$DATA_TAR" -C "$TMP/data" ;;
 esac
 
-HDR="$TMP/data/usr/share/ucode/luci/template/themes/bootstrap/header.ut"
-[ -f "$HDR" ] || { echo "[!] header.ut not found inside luci-base" >&2; exit 1; }
+HDR="$(find "$TMP/data" -type f -path '*/themes/bootstrap/header.ut' | head -n 1)"
+[ -f "$HDR" ] || { echo "[!] header.ut not found inside luci-theme-bootstrap" >&2; exit 1; }
 
 python3 - "$HDR" <<'PY'
 import sys
