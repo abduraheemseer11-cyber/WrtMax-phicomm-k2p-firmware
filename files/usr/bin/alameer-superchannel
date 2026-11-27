@@ -1,0 +1,39 @@
+#!/bin/sh
+# alameer-superchannel set <JP|US|DE|ZZ> <txpower 5..30>
+# alameer-superchannel revert
+# The previous country and TX power are stored so a single "revert" restores them.
+
+ACTION="$1"
+
+apply_radio() { # <country> <txpower>   (empty value removes the option)
+	for r in radio0 radio1; do
+		if [ -n "$1" ]; then uci set wireless.$r.country="$1"; else uci -q delete wireless.$r.country; fi
+		if [ -n "$2" ]; then uci set wireless.$r.txpower="$2"; else uci -q delete wireless.$r.txpower; fi
+	done
+}
+
+case "$ACTION" in
+set)
+	C="$2"; P="$3"
+	case "$C" in JP|US|DE|ZZ) ;; *) echo "bad country: $C" >&2; exit 1 ;; esac
+	case "$P" in ''|*[!0-9]*) echo "bad txpower: $P" >&2; exit 1 ;; esac
+	if [ "$P" -lt 5 ] || [ "$P" -gt 30 ]; then echo "txpower must be 5..30" >&2; exit 1; fi
+	uci set alameer.main.prev_country="$(uci -q get wireless.radio0.country)"
+	uci set alameer.main.prev_txpower="$(uci -q get wireless.radio0.txpower)"
+	apply_radio "$C" "$P"
+	uci set alameer.main.super_active='1'
+	;;
+revert)
+	apply_radio "$(uci -q get alameer.main.prev_country)" "$(uci -q get alameer.main.prev_txpower)"
+	uci set alameer.main.super_active='0'
+	;;
+*)
+	echo "usage: $0 set <JP|US|DE|ZZ> <dBm> | revert" >&2
+	exit 1
+	;;
+esac
+
+uci commit wireless
+uci commit alameer
+wifi reload >/dev/null 2>&1
+echo "ok"

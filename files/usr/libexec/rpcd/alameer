@@ -1,0 +1,251 @@
+#!/bin/sh
+# rpcd plugin "alameer": JSON-RPC bridge used by the Alameer LuCI pages (ubus object "alameer").
+. /usr/share/libubox/jshn.sh
+
+PORTS="wan lan1 lan2 lan3 lan4"
+LOG=/tmp/alameer-loopguard.log
+WORK=/tmp/alameer-lg
+
+is_num() { case "$1" in ''|*[!0-9]*) return 1 ;; esac; return 0; }
+is_true() { case "$1" in 1|true) return 0 ;; esac; return 1; }
+nstat() { cat "/sys/class/net/$1/statistics/$2" 2>/dev/null || echo 0; }
+
+ok() {
+	json_init
+	json_add_boolean ok 1
+	json_dump
+	exit 0
+}
+
+fail() {
+	json_init
+	json_add_boolean ok 0
+	json_add_string error "$1"
+	json_dump
+	exit 0
+}
+
+list_methods() {
+	json_init
+	json_add_object sysinfo; json_close_object
+	json_add_object ports; json_close_object
+	json_add_object survey; json_close_object
+	json_add_object loopstatus; json_close_object
+	json_add_object setmode
+	json_add_string mode ""
+	json_add_string pppoe_user ""
+	json_add_string pppoe_pass ""
+	json_add_string sta_ssid ""
+	json_add_string sta_key ""
+	json_add_string mesh_id ""
+	json_add_string mesh_key ""
+	json_close_object
+	json_add_object setloop
+	json_add_int enabled 0
+	json_add_string uplink ""
+	json_add_int pps_limit 0
+	json_add_int mcast_limit 0
+	json_add_int window 0
+	json_add_int isolate_seconds 0
+	json_close_object
+	json_add_object superchannel
+	json_add_string country ""
+	json_add_int txpower 0
+	json_add_boolean ack 0
+	json_add_boolean revert 0
+	json_close_object
+	json_dump
+}
+
+do_sysinfo() {
+	local up load mt ma mode key s2 s5 cc host
+	up="$(cut -d. -f1 /proc/uptime)"
+	load="$(cut -d' ' -f1 /proc/loadavg)"
+	mt="$(awk '/^MemTotal/ {print $2}' /proc/meminfo)"
+	ma="$(awk '/^MemAvailable/ {print $2}' /proc/meminfo)"
+	mode="$(uci -q get alameer.main.mode)"
+	key="$(uci -q get alameer.main.wifi_key)"
+	s2="$(uci -q get wireless.@wifi-iface[0].ssid)"
+	s5="$(uci -q get wireless.@wifi-iface[1].ssid)"
+	cc="$(uci -q get wireless.radio0.country)"
+	host="$(uci -q get system.@system[0].hostname)"
+	json_init
+	json_add_string model "Phicomm K2P (MT7621AT)"
+	json_add_int cpu_mhz 880
+	json_add_int uptime "${up:-0}"
+	json_add_string load "$load"
+	json_add_int mem_total_kb "${mt:-0}"
+	json_add_int mem_available_kb "${ma:-0}"
+	json_add_string mode "${mode:-ap}"
+	json_add_string wifi_key "$key"
+	json_add_string ssid_2g "$s2"
+	json_add_string ssid_5g "$s5"
+	json_add_string country "$cc"
+	json_add_string hostname "$host"
+	json_dump
+}
+
+do_ports() {
+	local p c sp rx tx mc
+	json_init
+	json_add_array ports
+	for p in $PORTS; do
+		[ -d "/sys/class/net/$p" ] || continue
+		c="$(cat /sys/class/net/$p/carrier 2>/dev/null)"
+		sp="$(cat /sys/class/net/$p/speed 2>/dev/null)"
+		rx="$(nstat "$p" rx_packets)"
+		tx="$(nstat "$p" tx_packets)"
+		mc="$(nstat "$p" multicast)"
+		json_add_object
+		json_add_string name "$p"
+		json_add_int carrier "${c:-0}"
+		json_add_int speed "${sp:-0}"
+		json_add_int rx_packets "${rx:-0}"
+		json_add_int tx_packets "${tx:-0}"
+		json_add_int multicast "${mc:-0}"
+		json_close_object
+	done
+	json_close_array
+	json_dump
+}
+
+do_survey() {
+	local tmp ifc ifc2 f n busy
+	tmp="/tmp/alameer-survey.$$"
+	: > "$tmp"
+	for ifc in wlan0 wlan1; do
+		iw dev "$ifc" survey dump 2>/dev/null | awk -v ifc="$ifc" '
+			/frequency:/ { f = $2 }
+			/noise:/ { n = $2 }
+			/channel active time/ { a = $4 }
+			/channel busy time/ { b = $4; busy = (a > 0) ? int(b * 100 / a) : 0; print ifc, f, n, busy }
+		' >> "$tmp"
+	done
+	json_init
+	json_add_array survey
+	while read -r ifc2 f n busy; do
+		json_add_object
+		json_add_string iface "$ifc2"
+		json_add_int freq "${f:-0}"
+		json_add_int noise "${n:-0}"
+		json_add_int busy "${busy:-0}"
+		json_close_object
+	done < "$tmp"
+	json_close_array
+	rm -f "$tmp"
+	json_dump
+}
+
+do_loopstatus() {
+	local tmp p
+	tmp="/tmp/alameer-tail.$$"
+	tail -n 40 "$LOG" > "$tmp" 2>/dev/null || : > "$tmp"
+	json_init
+	json_add_array lines
+	while IFS= read -r l; do
+		json_add_object
+		json_add_string line "$l"
+		json_close_object
+	done < "$tmp"
+	json_close_array
+	json_add_array isolated
+	for p in $PORTS; do
+		[ -f "$WORK/$p.iso" ] || continue
+		json_add_object
+		json_add_string port "$p"
+		json_close_object
+	done
+	json_close_array
+	rm -f "$tmp"
+	json_dump
+}
+
+do_setmode() {
+	local input mode user pass ssid skey mid mkey
+	input="$(cat)"
+	json_load "$input" || fail "bad input"
+	json_get_var mode mode
+	json_get_var user pppoe_user
+	json_get_var pass pppoe_pass
+	json_get_var ssid sta_ssid
+	json_get_var skey sta_key
+	json_get_var mid mesh_id
+	json_get_var mkey mesh_key
+
+	case "$mode" in ap|pppoe|wds|mesh) ;; *) fail "unknown mode" ;; esac
+	if [ "$mode" = "pppoe" ] && { [ -z "$user" ] || [ -z "$pass" ]; }; then
+		fail "PPPoE needs username and password"
+	fi
+	if [ "$mode" = "wds" ] && [ -z "$ssid" ]; then fail "WDS needs the upstream SSID"; fi
+	if [ "$mode" = "mesh" ] && { [ -z "$mid" ] || [ "${#mkey}" -lt 8 ]; }; then
+		fail "MESH needs an ID and a key of 8+ characters"
+	fi
+
+	if PPPOE_USER="$user" PPPOE_PASS="$pass" STA_SSID="$ssid" STA_KEY="$skey" \
+		MESH_ID="$mid" MESH_KEY="$mkey" /usr/bin/alameer-mode "$mode" >/tmp/alameer-mode.log 2>&1; then
+		ok
+	fi
+	fail "apply failed, see /tmp/alameer-mode.log"
+}
+
+do_setloop() {
+	local input en up pps mc win iso
+	input="$(cat)"
+	json_load "$input" || fail "bad input"
+	json_get_var en enabled
+	json_get_var up uplink
+	json_get_var pps pps_limit
+	json_get_var mc mcast_limit
+	json_get_var win window
+	json_get_var iso isolate_seconds
+
+	case " $PORTS " in *" $up "*) ;; *) fail "bad uplink port" ;; esac
+	is_num "$pps" && is_num "$mc" && is_num "$win" && is_num "$iso" || fail "limits must be numbers"
+	if [ "$win" -lt 1 ] || [ "$iso" -lt 5 ]; then fail "window >= 1 and isolate >= 5"; fi
+	case "$en" in 0) en=0 ;; *) en=1 ;; esac
+
+	uci set alameer.loopguard.enabled="$en"
+	uci set alameer.loopguard.uplink="$up"
+	uci set alameer.loopguard.pps_limit="$pps"
+	uci set alameer.loopguard.mcast_limit="$mc"
+	uci set alameer.loopguard.window="$win"
+	uci set alameer.loopguard.isolate_seconds="$iso"
+	uci commit alameer
+	/etc/init.d/alameer-loopguard restart >/dev/null 2>&1
+	ok
+}
+
+do_superchannel() {
+	local input c p ack rv
+	input="$(cat)"
+	json_load "$input" || fail "bad input"
+	json_get_var rv revert
+	if is_true "$rv"; then
+		if /usr/bin/alameer-superchannel revert >/dev/null 2>&1; then ok; fi
+		fail "revert failed"
+	fi
+	json_get_var ack ack
+	is_true "$ack" || fail "you must accept the legal responsibility first"
+	json_get_var c country
+	json_get_var p txpower
+	if /usr/bin/alameer-superchannel set "$c" "$p" >/dev/null 2>&1; then ok; fi
+	fail "rejected: country must be JP/US/DE/ZZ and txpower 5..30"
+}
+
+case "$1" in
+	list)
+		list_methods
+		;;
+	call)
+		case "$2" in
+			sysinfo) do_sysinfo ;;
+			ports) do_ports ;;
+			survey) do_survey ;;
+			loopstatus) do_loopstatus ;;
+			setmode) do_setmode ;;
+			setloop) do_setloop ;;
+			superchannel) do_superchannel ;;
+			*) fail "unknown method" ;;
+		esac
+		;;
+esac

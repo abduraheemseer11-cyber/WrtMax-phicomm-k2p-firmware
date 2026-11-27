@@ -1,0 +1,17 @@
+{
+	"luci-app-alameer": {
+		"description": "Alameer Tools pages for the Phicomm K2P firmware",
+		"read": {
+			"ubus": {
+				"alameer": [ "sysinfo", "ports", "survey", "loopstatus" ]
+			},
+			"uci": [ "alameer", "wireless", "network", "dhcp" ]
+		},
+		"write": {
+			"ubus": {
+				"alameer": [ "setmode", "setloop", "superchannel" ]
+			},
+			"uci": [ "alameer" ]
+		}
+	}
+}

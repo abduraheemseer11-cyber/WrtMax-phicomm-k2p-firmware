@@ -1,0 +1,11 @@
+config alameer 'main'
+	option initialized '0'
+	option mode 'ap'
+
+config loopguard 'loopguard'
+	option enabled '1'
+	option uplink 'wan'
+	option pps_limit '30000'
+	option mcast_limit '1500'
+	option window '3'
+	option isolate_seconds '60'

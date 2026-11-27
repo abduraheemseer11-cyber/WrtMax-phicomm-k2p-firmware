@@ -1,0 +1,164 @@
+/* Alameer layer for LuCI: a restrained instrument-panel look.
+   One signal colour (cyan) carries meaning; violet appears only as the brand rule under the top bar. */
+:root {
+	--alm-ink: #0c0f1d;
+	--alm-surface: #141a2e;
+	--alm-hairline: #26304f;
+	--alm-signal: #5fb4ff;
+	--alm-brand: #7c5cff;
+	--alm-text: #e6eaff;
+	--alm-dim: #8f99c2;
+	--alm-warn: #ffb020;
+	--alm-bad: #ff5d7a;
+	--alm-radius: 8px;
+}
+
+#alm-topbar {
+	position: sticky;
+	top: 0;
+	z-index: 1000;
+	display: flex;
+	align-items: center;
+	gap: 0.7rem;
+	padding: 0.45rem 0.9rem;
+	background: var(--alm-ink);
+	color: var(--alm-text);
+	border-bottom: 2px solid var(--alm-brand);
+}
+
+#alm-topbar img {
+	width: 34px;
+	height: 34px;
+	border-radius: 50%;
+}
+
+#alm-topbar .alm-title {
+	font-weight: 650;
+	letter-spacing: 0.02em;
+}
+
+#alm-topbar .alm-brand {
+	margin-inline-start: auto;
+	font-size: 0.8rem;
+	color: var(--alm-dim);
+	font-variant-numeric: tabular-nums;
+}
+
+#alm-burger {
+	display: none;
+	background: none;
+	border: 1px solid var(--alm-hairline);
+	color: var(--alm-text);
+	border-radius: var(--alm-radius);
+	padding: 0.15rem 0.55rem;
+	font-size: 1.05rem;
+	cursor: pointer;
+}
+
+.alm-card {
+	background: var(--alm-surface);
+	border: 1px solid var(--alm-hairline);
+	border-radius: var(--alm-radius);
+	padding: 1rem 1.1rem;
+	margin: 0.8rem 0;
+	color: var(--alm-text);
+}
+
+.alm-card h3 {
+	margin: 0 0 0.6rem;
+	color: var(--alm-text);
+}
+
+.alm-card.alm-warn {
+	border-inline-start: 3px solid var(--alm-warn);
+}
+
+.alm-kpi {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+	gap: 0.6rem;
+}
+
+.alm-kpi > div {
+	background: var(--alm-ink);
+	border: 1px solid var(--alm-hairline);
+	border-radius: var(--alm-radius);
+	padding: 0.6rem 0.7rem;
+	display: flex;
+	flex-direction: column;
+	gap: 0.2rem;
+}
+
+.alm-kpi span {
+	color: var(--alm-dim);
+	font-size: 0.85rem;
+}
+
+.alm-kpi b {
+	font-size: 1.15rem;
+	color: var(--alm-signal);
+	font-variant-numeric: tabular-nums;
+}
+
+.alm-btn {
+	background: var(--alm-signal);
+	color: #051023;
+	border: 0;
+	border-radius: var(--alm-radius);
+	padding: 0.45rem 1rem;
+	font-weight: 600;
+	cursor: pointer;
+}
+
+.alm-btn:disabled {
+	background: var(--alm-hairline);
+	color: var(--alm-dim);
+	cursor: not-allowed;
+}
+
+.alm-table {
+	width: 100%;
+	border-collapse: collapse;
+	font-variant-numeric: tabular-nums;
+}
+
+.alm-table th,
+.alm-table td {
+	border-bottom: 1px solid var(--alm-hairline);
+	padding: 0.4rem 0.5rem;
+	text-align: start;
+}
+
+.alm-table th {
+	color: var(--alm-dim);
+	font-weight: 500;
+}
+
+@media (max-width: 900px) {
+	#alm-burger {
+		display: inline-block;
+	}
+
+	#menubar {
+		position: fixed;
+		top: 0;
+		bottom: 0;
+		left: 0;
+		width: 260px;
+		overflow-y: auto;
+		transform: translateX(-105%);
+		transition: transform 0.25s ease;
+		z-index: 999;
+	}
+
+	body.alm-drawer-open #menubar {
+		transform: none;
+		box-shadow: 0 0 30px rgba(0, 0, 0, 0.5);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	#menubar {
+		transition: none !important;
+	}
+}

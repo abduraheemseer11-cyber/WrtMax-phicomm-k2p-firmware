@@ -1,0 +1,52 @@
+#!/bin/sh
+# First-boot defaults for the Alameer build on Phicomm K2P.
+# Runs once: guarded by alameer.main.initialized, so later sysupgrade -k keeps user settings.
+[ "$(uci -q get alameer.main.initialized)" = "1" ] && exit 0
+
+# 1) All five gigabit ports into one bridge (switch + AP), management IP 192.168.1.20
+uci -q set network.@device[0].name='br-lan'
+uci -q set network.@device[0].type='bridge'
+uci -q delete network.@device[0].ports
+for p in wan lan1 lan2 lan3 lan4; do
+	uci add_list network.@device[0].ports="$p"
+done
+uci -q delete network.wan
+uci -q delete network.wan6
+uci -q delete network.lan.gateway
+uci -q delete network.lan.dns
+uci set network.lan.device='br-lan'
+uci set network.lan.proto='static'
+uci set network.lan.ipaddr='192.168.1.20'
+uci set network.lan.netmask='255.255.255.0'
+
+# 2) Firewall: no WAN network in AP mode, software flow offloading, drop DNS (53) arriving on WAN
+uci -q del_list firewall.@zone[1].network='wan'
+uci -q del_list firewall.@zone[1].network='wan6'
+uci set firewall.@defaults[0].flow_offloading='1'
+uci add firewall rule
+uci set firewall.@rule[-1].name='Alameer-Block-WAN-DNS'
+uci set firewall.@rule[-1].src='wan'
+uci add_list firewall.@rule[-1].proto='tcp'
+uci add_list firewall.@rule[-1].proto='udp'
+uci set firewall.@rule[-1].dest_port='53'
+uci set firewall.@rule[-1].target='DROP'
+
+# 3) No DNS listener on port 53, and no DHCP server in AP mode
+uci set dhcp.@dnsmasq[0].port='0'
+uci set dhcp.lan.ignore='1'
+/etc/init.d/dnsmasq disable
+
+# 4) Identity, first-boot flag and a random Wi-Fi key
+KEY="$(head -c 256 /dev/urandom | tr -dc 'A-Za-z0-9' | cut -c1-12)"
+uci set alameer.main.wifi_key="$KEY"
+uci set alameer.main.initialized='1'
+uci set system.@system[0].hostname='K2P-AP'
+uci commit alameer
+uci commit network
+uci commit firewall
+uci commit dhcp
+uci commit system
+
+# 5) Two standard Wi-Fi networks
+/usr/bin/alameer-reset-wireless
+exit 0

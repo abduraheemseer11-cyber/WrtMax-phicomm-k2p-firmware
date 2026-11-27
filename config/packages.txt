@@ -1,0 +1,4 @@
+# Alameer FULL tier for Phicomm K2P (16MB NOR). Lines starting with # are ignored.
+luci-base luci-mod-admin-full luci-theme-bootstrap uhttpd uhttpd-mod-ubus
+iw relayd kmod-batman-adv batctl-default -wpad-basic-mbedtls wpad-mesh-mbedtls
+watchcat luci-app-watchcat ppp ppp-mod-pppoe firewall4 luci-app-firewall

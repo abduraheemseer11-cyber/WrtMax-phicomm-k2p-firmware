@@ -1,0 +1,5 @@
+output/
+build/
+*.tmp
+*.log
+.DS_Store

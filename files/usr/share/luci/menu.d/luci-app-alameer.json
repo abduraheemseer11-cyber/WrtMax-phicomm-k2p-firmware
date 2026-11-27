@@ -1,0 +1,38 @@
+{
+	"admin/alameer": {
+		"title": "Alameer Tools",
+		"order": 60,
+		"action": { "type": "firstchild" },
+		"depends": { "acl": [ "luci-app-alameer" ] }
+	},
+	"admin/alameer/quicksetup": {
+		"title": "Quick Setup",
+		"order": 10,
+		"action": { "type": "view", "path": "alameer/quicksetup" },
+		"depends": { "acl": [ "luci-app-alameer" ] }
+	},
+	"admin/alameer/spectrum": {
+		"title": "Spectrum",
+		"order": 20,
+		"action": { "type": "view", "path": "alameer/spectrum" },
+		"depends": { "acl": [ "luci-app-alameer" ] }
+	},
+	"admin/alameer/superchannel": {
+		"title": "Superchannel",
+		"order": 30,
+		"action": { "type": "view", "path": "alameer/superchannel" },
+		"depends": { "acl": [ "luci-app-alameer" ] }
+	},
+	"admin/alameer/power": {
+		"title": "Power",
+		"order": 40,
+		"action": { "type": "view", "path": "alameer/power" },
+		"depends": { "acl": [ "luci-app-alameer" ] }
+	},
+	"admin/alameer/loopguard": {
+		"title": "Loop Guard",
+		"order": 50,
+		"action": { "type": "view", "path": "alameer/loopguard" },
+		"depends": { "acl": [ "luci-app-alameer" ] }
+	}
+}

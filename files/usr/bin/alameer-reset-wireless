@@ -1,0 +1,41 @@
+#!/bin/sh
+# Rebuilds the wireless config with the two standard networks, both bridged into br-lan:
+#   AbduRaheem_2G on radio0  (channel 6,  HT20)
+#   AbduRaheem_5G on radio1  (channel 36, VHT80)
+# Both run at 20 dBm. Safe to run again.
+
+KEY="$(uci -q get alameer.main.wifi_key)"
+if [ -z "$KEY" ]; then
+	KEY="$(head -c 256 /dev/urandom | tr -dc 'A-Za-z0-9' | cut -c1-12)"
+	uci set alameer.main.wifi_key="$KEY"
+	uci commit alameer
+fi
+
+# Remove every existing wifi-iface (duplicates, guests, STA, mesh) before rebuilding
+while uci -q delete wireless.@wifi-iface[0]; do :; done
+
+uci set wireless.radio0.disabled='0'
+uci set wireless.radio0.channel='6'
+uci set wireless.radio0.htmode='HT20'
+uci set wireless.radio0.txpower='20'
+
+uci set wireless.radio1.disabled='0'
+uci set wireless.radio1.channel='36'
+uci set wireless.radio1.htmode='VHT80'
+uci set wireless.radio1.txpower='20'
+
+add_iface() { # <radio> <ssid>
+	uci add wireless wifi-iface >/dev/null
+	uci set wireless.@wifi-iface[-1].device="$1"
+	uci set wireless.@wifi-iface[-1].network='lan'
+	uci set wireless.@wifi-iface[-1].mode='ap'
+	uci set wireless.@wifi-iface[-1].ssid="$2"
+	uci set wireless.@wifi-iface[-1].encryption='psk2+ccmp'
+	uci set wireless.@wifi-iface[-1].key="$KEY"
+}
+
+add_iface radio0 AbduRaheem_2G
+add_iface radio1 AbduRaheem_5G
+uci commit wireless
+wifi reload >/dev/null 2>&1 || true
+echo "wireless rebuilt: AbduRaheem_2G / AbduRaheem_5G"

@@ -1,0 +1,111 @@
+#!/bin/sh
+# alameer-loopguard: watches the switch ports for packet storms and bridge loops.
+#  * total RX rate above pps_limit for `window` consecutive seconds    -> isolate busiest non-uplink port
+#  * multicast rate on one port above mcast_limit for `window` seconds -> isolate that port
+#  * kernel log "own address as source address" (bridge loop)          -> isolate the port named in it
+# An isolated port is brought down for isolate_seconds, then restored. The uplink is never touched.
+
+LOG=/tmp/alameer-loopguard.log
+WORK=/tmp/alameer-lg
+PORTS="wan lan1 lan2 lan3 lan4"
+mkdir -p "$WORK"
+
+cfg() { uci -q get "alameer.loopguard.$1"; }
+UPLINK="$(cfg uplink)";            UPLINK="${UPLINK:-wan}"
+PPS_LIMIT="$(cfg pps_limit)";      PPS_LIMIT="${PPS_LIMIT:-30000}"
+MC_LIMIT="$(cfg mcast_limit)";     MC_LIMIT="${MC_LIMIT:-1500}"
+WINDOW="$(cfg window)";            WINDOW="${WINDOW:-3}"
+ISOLATE="$(cfg isolate_seconds)";  ISOLATE="${ISOLATE:-60}"
+
+log() {
+	logger -t alameer-loopguard "$1"
+	echo "$(date '+%H:%M:%S') $1" >> "$LOG"
+	tail -n 200 "$LOG" > "$LOG.tmp" && mv "$LOG.tmp" "$LOG"
+}
+
+rd() { cat "/sys/class/net/$1/statistics/$2" 2>/dev/null || echo 0; }
+
+is_port() {
+	case " $PORTS " in *" $1 "*) return 0 ;; esac
+	return 1
+}
+
+isolate() { # <port> <reason>
+	p="$1"
+	[ -n "$p" ] || return 0
+	is_port "$p" || return 0
+	if [ "$p" = "$UPLINK" ]; then log "uplink $p not touched ($2)"; return 0; fi
+	[ -f "$WORK/$p.iso" ] && return 0
+	ip link set "$p" down 2>/dev/null
+	date +%s > "$WORK/$p.iso"
+	log "ISOLATED $p for ${ISOLATE}s: $2"
+}
+
+restore_expired() {
+	now="$(date +%s)"
+	for p in $PORTS; do
+		[ -f "$WORK/$p.iso" ] || continue
+		t="$(cat "$WORK/$p.iso")"
+		if [ $((now - t)) -ge "$ISOLATE" ]; then
+			ip link set "$p" up 2>/dev/null
+			rm -f "$WORK/$p.iso"
+			log "restored $p"
+		fi
+	done
+}
+
+# Baseline counters so the first second does not report boot-time totals
+for p in $PORTS; do
+	echo "$(rd "$p" rx_packets)" > "$WORK/$p.rx"
+	echo "$(rd "$p" multicast)" > "$WORK/$p.mc"
+	echo 0 > "$WORK/$p.mcs"
+	echo 0 > "$WORK/$p.drx"
+done
+echo 0 > "$WORK/total.ss"
+PREV_DMESG="$(dmesg 2>/dev/null | grep -c 'own address as source address')"
+log "started: uplink=$UPLINK pps>$PPS_LIMIT mcast>$MC_LIMIT window=${WINDOW}s isolate=${ISOLATE}s"
+
+while sleep 1; do
+	restore_expired
+	total=0
+	for p in $PORTS; do
+		[ -d "/sys/class/net/$p" ] || continue
+		rx="$(rd "$p" rx_packets)"
+		mc="$(rd "$p" multicast)"
+		drx=$(( rx - $(cat "$WORK/$p.rx") ))
+		dmc=$(( mc - $(cat "$WORK/$p.mc") ))
+		[ "$drx" -lt 0 ] && drx=0
+		[ "$dmc" -lt 0 ] && dmc=0
+		echo "$rx" > "$WORK/$p.rx"
+		echo "$mc" > "$WORK/$p.mc"
+		echo "$drx" > "$WORK/$p.drx"
+		total=$((total + drx))
+
+		if [ "$dmc" -gt "$MC_LIMIT" ]; then n=$(( $(cat "$WORK/$p.mcs") + 1 )); else n=0; fi
+		echo "$n" > "$WORK/$p.mcs"
+		if [ "$n" -ge "$WINDOW" ]; then isolate "$p" "multicast ${dmc}/s > ${MC_LIMIT}/s"; fi
+	done
+
+	if [ "$total" -gt "$PPS_LIMIT" ]; then ts=$(( $(cat "$WORK/total.ss") + 1 )); else ts=0; fi
+	echo "$ts" > "$WORK/total.ss"
+	if [ "$ts" -ge "$WINDOW" ]; then
+		worst=""; wmax=-1
+		for p in $PORTS; do
+			[ "$p" = "$UPLINK" ] && continue
+			[ -f "$WORK/$p.iso" ] && continue
+			d="$(cat "$WORK/$p.drx" 2>/dev/null || echo 0)"
+			if [ "$d" -gt "$wmax" ]; then wmax=$d; worst=$p; fi
+		done
+		isolate "$worst" "total ${total}/s > ${PPS_LIMIT}/s"
+		echo 0 > "$WORK/total.ss"
+	fi
+
+	cnt="$(dmesg 2>/dev/null | grep -c 'own address as source address')"
+	if [ "$cnt" -gt "$PREV_DMESG" ]; then
+		dev="$(dmesg 2>/dev/null | grep 'own address as source address' | tail -n 1 \
+			| sed -n 's/.*received packet on \([^ ]*\) with own.*/\1/p')"
+		log "bridge loop evidence on ${dev:-unknown}"
+		isolate "$dev" "bridge loop (kernel log)"
+	fi
+	PREV_DMESG="$cnt"
+done

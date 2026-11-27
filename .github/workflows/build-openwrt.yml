@@ -1,0 +1,80 @@
+name: Build Phicomm K2P firmware
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "files/**"
+      - "config/**"
+      - "scripts/**"
+      - ".github/workflows/build-openwrt.yml"
+
+permissions:
+  contents: read
+
+env:
+  OPENWRT_VERSION: "23.05.5"
+  TARGET: "ramips"
+  SUBTARGET: "mt7621"
+  PROFILE: "phicomm_k2p"
+  MAX_IMAGE_BYTES: "15000000"
+  BUILD_REGDB: "false"
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gawk gettext libncurses5-dev libssl-dev python3 rsync unzip wget xz-utils zstd git curl file
+
+      - name: Download OpenWrt ImageBuilder
+        run: |
+          set -e
+          BASE="https://downloads.openwrt.org/releases/${OPENWRT_VERSION}/targets/${TARGET}/${SUBTARGET}"
+          IB="openwrt-imagebuilder-${OPENWRT_VERSION}-${TARGET}-${SUBTARGET}.Linux-x86_64.tar.xz"
+          curl -fsSL -o "$RUNNER_TEMP/ib.tar.xz" "$BASE/$IB"
+          tar -xJf "$RUNNER_TEMP/ib.tar.xz" -C "$RUNNER_TEMP"
+          mv "$RUNNER_TEMP"/openwrt-imagebuilder-* "$RUNNER_TEMP/ib"
+          echo "IB_DIR=$RUNNER_TEMP/ib" >> "$GITHUB_ENV"
+
+      - name: Inject Alameer theme into LuCI header
+        run: bash scripts/inject-theme-assets.sh "$IB_DIR"
+
+      - name: Build custom regulatory.db (optional)
+        if: env.BUILD_REGDB == 'true'
+        run: bash scripts/build-regdb.sh "$GITHUB_WORKSPACE/files"
+
+      - name: Build image
+        run: |
+          set -e
+          cd "$IB_DIR"
+          PACKAGES="$(grep -v '^#' "$GITHUB_WORKSPACE/config/packages.txt" | tr '\n' ' ')"
+          make image PROFILE="$PROFILE" PACKAGES="$PACKAGES" FILES="$GITHUB_WORKSPACE/files"
+
+      - name: Check size and collect artifacts
+        run: |
+          set -e
+          OUT="$IB_DIR/bin/targets/$TARGET/$SUBTARGET"
+          mkdir -p "$GITHUB_WORKSPACE/output"
+          cp "$OUT"/*"$PROFILE"*.bin "$GITHUB_WORKSPACE/output/"
+          SYS="$(ls "$GITHUB_WORKSPACE"/output/*"$PROFILE"*sysupgrade.bin | head -n 1)"
+          SIZE="$(stat -c %s "$SYS")"
+          echo "sysupgrade size: $SIZE bytes (limit $MAX_IMAGE_BYTES)"
+          if [ "$SIZE" -gt "$MAX_IMAGE_BYTES" ]; then
+            echo "::error::Image is larger than MAX_IMAGE_BYTES. Remove a package from config/packages.txt."
+            exit 1
+          fi
+          cd "$GITHUB_WORKSPACE/output" && sha256sum *.bin > SHA256SUMS
+
+      - name: Upload firmware
+        uses: actions/upload-artifact@v4
+        with:
+          name: phicomm-k2p-alameer-${{ env.OPENWRT_VERSION }}
+          path: output/
