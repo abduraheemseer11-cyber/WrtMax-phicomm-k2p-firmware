@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Injects alameer.css and alameer.js into LuCI's bootstrap header.ut (OpenWrt 23.05.x).
 # Usage: scripts/inject-theme-assets.sh <imagebuilder_dir>
-# The patched header.ut is written to files/ so ImageBuilder overlays it onto the image.
 set -euo pipefail
 
 IB_DIR="${1:?usage: $0 <imagebuilder_dir>}"
@@ -10,23 +9,34 @@ DEST="$REPO_DIR/files/usr/share/ucode/luci/template/themes/bootstrap"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-IPK="$(ls "$IB_DIR"/packages/luci-base_*.ipk 2>/dev/null | head -n 1 || true)"
+IPK="$(find "$IB_DIR/packages" -type f -name 'luci-base_*.ipk' 2>/dev/null | head -n 1 || true)"
 if [ -z "$IPK" ]; then
-	echo "[*] luci-base not found in ImageBuilder packages/, fetching from the 23.05.5 luci feed"
-	FEED="https://downloads.openwrt.org/releases/23.05.5/packages/mipsel_24kc/luci"
-	NAME="$(curl -fsSL "$FEED/Packages.gz" | gunzip -c | awk '/^Filename: luci-base_/ {print $2; exit}')"
-	[ -n "$NAME" ] || { echo "[!] luci-base not found in the feed index"; exit 1; }
+	echo "[*] luci-base not found in ImageBuilder packages/, fetching from luci feed"
+	FEED="$(awk '/luci/ && /^src\/gz/ {print $3; exit}' "$IB_DIR/repositories.conf" 2>/dev/null || true)"
+	[ -n "$FEED" ] || FEED="https://openwrt.org"
+	curl -fsSL -o "$TMP/Packages.gz" "$FEED/Packages.gz"
+	gunzip -dc "$TMP/Packages.gz" > "$TMP/Packages"
+	NAME="$(awk '/^Filename: luci-base_/ {print $2; exit}' "$TMP/Packages")"
+	[ -n "$NAME" ] || { echo "[!] luci-base not found in $FEED/Packages.gz" >&2; exit 1; }
 	curl -fsSL -o "$TMP/luci-base.ipk" "$FEED/$NAME"
 	IPK="$TMP/luci-base.ipk"
 fi
 
-# An .ipk is a tar.gz that contains data.tar.gz with the package files.
-tar -xzf "$IPK" -C "$TMP" ./data.tar.gz 2>/dev/null || tar -xzf "$IPK" -C "$TMP" data.tar.gz
-mkdir -p "$TMP/data"
-tar -xzf "$TMP/data.tar.gz" -C "$TMP/data"
+mkdir -p "$TMP/pkg" "$TMP/data"
+if ! tar -xzf "$IPK" -C "$TMP/pkg" 2>/dev/null; then
+	(cd "$TMP/pkg" && ar x "$IPK")
+fi
+
+DATA_TAR="$(find "$TMP/pkg" -type f -name 'data.tar*' | head -n 1)"
+[ -n "$DATA_TAR" ] || { echo "[!] data.tar.* not found inside $IPK" >&2; exit 1; }
+
+case "$DATA_TAR" in
+	*.zst) tar --use-compress-program=unzstd -xf "$DATA_TAR" -C "$TMP/data" ;;
+	*)     tar -xf "$DATA_TAR" -C "$TMP/data" ;;
+esac
 
 HDR="$TMP/data/usr/share/ucode/luci/template/themes/bootstrap/header.ut"
-[ -f "$HDR" ] || { echo "[!] header.ut not found inside luci-base"; exit 1; }
+[ -f "$HDR" ] || { echo "[!] header.ut not found inside luci-base" >&2; exit 1; }
 
 python3 - "$HDR" <<'PY'
 import sys
