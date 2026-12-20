@@ -1,0 +1,19 @@
+{
+	"luci-app-quicksetup": {
+		"description": "Grant access to Quick Setup configuration",
+		"read": {
+			"ubus": {
+				"uci": [ "get" ],
+				"quicksetup": [ "apply_vlan" ]
+			},
+			"uci": [ "network", "wireless" ]
+		},
+		"write": {
+			"ubus": {
+				"uci": [ "set", "add", "delete", "commit", "apply" ],
+				"quicksetup": [ "apply_vlan" ]
+			},
+			"uci": [ "network", "wireless" ]
+		}
+	}
+}

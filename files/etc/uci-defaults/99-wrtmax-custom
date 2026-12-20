@@ -1,0 +1,154 @@
+#!/bin/sh
+
+# 1. System & Branding (WrtMax)
+uci set system.@system[0].hostname='WrtMax'
+uci commit system
+
+# 2. Language: English default & remove Chinese
+uci set luci.main.lang='en'
+uci delete luci.languages.zh_cn 2>/dev/null || true
+uci set luci.languages.en='English'
+uci commit luci
+
+# 3. Network: Merge WAN into LAN, IP 192.168.1.20, remove wan/wan6, disable DHCP & DHCPv6
+uci delete network.wan 2>/dev/null || true
+uci delete network.wan6 2>/dev/null || true
+
+# Handle DSA (23.05 / master) br-lan device ports
+if uci -q get network.@device[0].ports >/dev/null; then
+    PORTS=$(uci -q get network.@device[0].ports)
+    case " $PORTS " in
+        *" wan "*) ;;
+        *) uci add_list network.@device[0].ports='wan' ;;
+    esac
+fi
+
+# Handle swconfig (21.02) ifname
+if uci -q get network.lan.ifname >/dev/null; then
+    IFNAME=$(uci -q get network.lan.ifname)
+    case " $IFNAME " in
+        *" eth0.2 "*) ;;
+        *) uci set network.lan.ifname="$IFNAME eth0.2" ;;
+    esac
+fi
+
+uci set network.lan.proto='static'
+uci set network.lan.ipaddr='192.168.1.20'
+uci set network.lan.netmask='255.255.255.0'
+uci delete network.lan.ip6assign 2>/dev/null || true
+uci commit network
+
+# Disable DHCP & DHCPv6 on LAN
+uci set dhcp.lan.ignore='1'
+uci set dhcp.lan.dhcpv6='disabled'
+uci set dhcp.lan.ra='disabled'
+uci delete dhcp.wan 2>/dev/null || true
+uci commit dhcp
+
+# 4. Firewall: Close extra ports, allow port 80 (HTTP) by default, 443 (HTTPS) when enabled
+uci set firewall.@defaults[0].input='DROP'
+uci set firewall.@defaults[0].output='ACCEPT'
+uci set firewall.@defaults[0].forward='DROP'
+
+while uci -q get firewall.@zone[1] >/dev/null; do
+    ZONE_NAME=$(uci -q get firewall.@zone[1].name)
+    if [ "$ZONE_NAME" = "wan" ]; then
+        uci delete firewall.@zone[1]
+    else
+        break
+    fi
+done
+
+uci set firewall.@zone[0].input='DROP'
+uci set firewall.@zone[0].output='ACCEPT'
+uci set firewall.@zone[0].forward='DROP'
+
+while uci -q delete firewall.@rule[0]; do :; done
+
+uci add firewall rule
+uci set firewall.@rule[-1].name='Allow-HTTP-80'
+uci set firewall.@rule[-1].src='lan'
+uci set firewall.@rule[-1].proto='tcp'
+uci set firewall.@rule[-1].dest_port='80'
+uci set firewall.@rule[-1].target='ACCEPT'
+uci set firewall.@rule[-1].enabled='1'
+
+uci add firewall rule
+uci set firewall.@rule[-1].name='Allow-HTTPS-443'
+uci set firewall.@rule[-1].src='lan'
+uci set firewall.@rule[-1].proto='tcp'
+uci set firewall.@rule[-1].dest_port='443'
+uci set firewall.@rule[-1].target='ACCEPT'
+uci set firewall.@rule[-1].enabled='0'
+
+uci commit firewall
+
+# Disable SSH (Dropbear) & TTYD ports by default so only port 80 is open
+if [ -x /etc/init.d/dropbear ]; then
+    /etc/init.d/dropbear disable
+    /etc/init.d/dropbear stop
+fi
+if [ -x /etc/init.d/ttyd ]; then
+    /etc/init.d/ttyd disable
+    /etc/init.d/ttyd stop
+fi
+
+# Configure uhttpd to listen on port 80 only by default (443 disabled until enabled)
+uci delete uhttpd.main.listen_http 2>/dev/null || true
+uci add_list uhttpd.main.listen_http='0.0.0.0:80'
+uci add_list uhttpd.main.listen_http='[::]:80'
+uci delete uhttpd.main.listen_https 2>/dev/null || true
+uci set uhttpd.main.redirect_https='0'
+uci commit uhttpd
+
+# 5. Wireless Configuration (2.4GHz & 5GHz)
+[ -f /etc/config/wireless ] || wifi config
+
+for radio in radio0 radio1; do
+    uci -q get wireless.$radio >/dev/null || continue
+    BAND=$(uci -q get wireless.$radio.band)
+    HWMODE=$(uci -q get wireless.$radio.hwmode)
+
+    uci set wireless.$radio.disabled='0'
+    uci set wireless.$radio.country='CA'
+
+    if [ "$BAND" = "2g" ] || [ "$HWMODE" = "11g" ] || [ "$HWMODE" = "11ng" ]; then
+        uci set wireless.$radio.channel='6'
+        uci set wireless.$radio.htmode='HT20'
+        uci set wireless.$radio.txpower='27'
+
+        IFACE="default_$radio"
+        uci -q get wireless.$IFACE >/dev/null || IFACE=$(uci show wireless | grep "device='$radio'" | head -n1 | cut -d'.' -f2)
+        if [ -n "$IFACE" ]; then
+            uci set wireless.$IFACE.disabled='0'
+            uci set wireless.$IFACE.hidden='0'
+            uci set wireless.$IFACE.mode='ap'
+            uci set wireless.$IFACE.ssid='AbduRaheem_2G'
+            uci set wireless.$IFACE.encryption='none'
+            uci delete wireless.$IFACE.key 2>/dev/null || true
+            uci delete wireless.$IFACE.wds 2>/dev/null || true
+            uci set wireless.$IFACE.network='lan'
+        fi
+    elif [ "$BAND" = "5g" ] || [ "$HWMODE" = "11a" ] || [ "$HWMODE" = "11na" ]; then
+        uci set wireless.$radio.channel='36'
+        uci set wireless.$radio.htmode='HT40'
+        uci set wireless.$radio.txpower='23'
+
+        IFACE="default_$radio"
+        uci -q get wireless.$IFACE >/dev/null || IFACE=$(uci show wireless | grep "device='$radio'" | head -n1 | cut -d'.' -f2)
+        if [ -n "$IFACE" ]; then
+            uci set wireless.$IFACE.disabled='0'
+            uci set wireless.$IFACE.hidden='0'
+            uci set wireless.$IFACE.mode='ap'
+            uci set wireless.$IFACE.wds='1'
+            uci set wireless.$IFACE.ssid='AbduRaheem_5G'
+            uci set wireless.$IFACE.encryption='none'
+            uci delete wireless.$IFACE.key 2>/dev/null || true
+            uci set wireless.$IFACE.network='lan'
+        fi
+    fi
+done
+
+uci commit wireless
+
+exit 0

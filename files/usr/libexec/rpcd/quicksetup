@@ -1,0 +1,55 @@
+#!/bin/sh
+
+. /lib/functions.sh
+. /usr/share/libubox/jshn.sh
+
+case "$1" in
+	list)
+		echo '{"apply_vlan":{"vid":"str"}}'
+	;;
+	call)
+		case "$2" in
+			apply_vlan)
+				read -r input
+				json_load "$input"
+				json_get_var VID vid
+
+				if [ -n "$VID" ] && [ "$VID" -ge 1 ] && [ "$VID" -le 4094 ] 2>/dev/null; then
+					# أ. إنشاء جهاز VLAN 802.1q على br-lan
+					uci add network device >/dev/null
+					uci set network.@device[-1].type='8021q'
+					uci set network.@device[-1].ifname='br-lan'
+					uci set network.@device[-1].vid="$VID"
+					uci set network.@device[-1].name="br-lan.$VID"
+
+					# ب. إنشاء Bridge Device باسم Pro<VID>
+					uci add network device >/dev/null
+					uci set network.@device[-1].type='bridge'
+					uci set network.@device[-1].name="Pro$VID"
+					uci add_list network.@device[-1].ports="br-lan.$VID"
+					uci set network.@device[-1].ipv6='0'
+
+					# ج. إنشاء Interface باسم VLAN<VID> بنوع Unmanaged
+					uci set network."VLAN$VID"=interface
+					uci set network."VLAN$VID".proto='none'
+					uci set network."VLAN$VID".device="Pro$VID"
+
+					# د. ربط شبكتي 2.4GHz و 5GHz بهذه الواجهة
+					for sec in $(uci show wireless | grep "=wifi-iface" | cut -d'.' -f2 | cut -d'=' -f1); do
+						uci set wireless.$sec.network="VLAN$VID"
+					done
+
+					# هـ. حفظ وتطبيق الإعدادات
+					uci commit network
+					uci commit wireless
+					/etc/init.d/network reload >/dev/null 2>&1 &
+					wifi reload >/dev/null 2>&1 &
+
+					echo '{"status":"ok"}'
+				else
+					echo '{"status":"error","message":"Invalid VLAN ID"}'
+				fi
+			;;
+		esac
+	;;
+esac
