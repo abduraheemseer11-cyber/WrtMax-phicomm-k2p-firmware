@@ -79,7 +79,12 @@ jobs:
 
     - name: Load custom configuration
       run: |
-        [ -e files ] && cp -rf files/* openwrt/files/ 2>/dev/null || [ -e files ] && mv files openwrt/files
+        mkdir -p openwrt/files
+        if [ -d files ]; then
+          cp -rf files/etc openwrt/files/ 2>/dev/null || true
+          cp -rf files/usr openwrt/files/ 2>/dev/null || true
+          cp -rf files/www openwrt/files/ 2>/dev/null || true
+        fi
         [ -e $CONFIG_FILE ] && mv $CONFIG_FILE openwrt/.config
         chmod +x $DIY_P2_SH
         cd openwrt
